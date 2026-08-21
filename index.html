@@ -1,0 +1,888 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>세포 크기 측정 시뮬레이터</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@300;400;500;700&display=swap');
+        
+        body {
+            font-family: 'Noto Sans KR', sans-serif;
+            background-color: #f3f4f6;
+            overflow: hidden;
+            touch-action: none; /* 모바일에서 기본 스크롤 방지 */
+        }
+
+        /* 렌즈 뷰 디자인 */
+        #lens-container {
+            box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.95);
+            background-color: #fff9ed; /* 밝은 빛 배경 */
+            transition: filter 0.2s ease;
+        }
+
+        /* 렌즈 내부의 빛 효과 */
+        .lens-glare {
+            background: radial-gradient(circle at 30% 30%, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0) 60%);
+            pointer-events: none;
+        }
+
+        /* 슬라이더 커스텀 디자인 */
+        input[type=range] {
+            -webkit-appearance: none;
+            width: 100%;
+            background: transparent;
+        }
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            height: 20px;
+            width: 20px;
+            border-radius: 50%;
+            background: #3b82f6;
+            cursor: pointer;
+            margin-top: -8px;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.3);
+        }
+        input[type=range]::-webkit-slider-runnable-track {
+            width: 100%;
+            height: 4px;
+            cursor: pointer;
+            background: #d1d5db;
+            border-radius: 2px;
+        }
+
+        /* 현미경 눈금 및 세포 드래그 클래스 */
+        .draggable {
+            cursor: grab;
+        }
+        .draggable:active {
+            cursor: grabbing;
+        }
+
+        /* 애니메이션 */
+        @keyframes pulse-green {
+            0% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.7); }
+            70% { box-shadow: 0 0 0 10px rgba(34, 197, 94, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0); }
+        }
+        .correct-animation {
+            animation: pulse-green 1s ease-out;
+            border-color: #22c55e !important;
+            background-color: #f0fdf4 !important;
+        }
+        .wrong-animation {
+            border-color: #ef4444 !important;
+            background-color: #fef2f2 !important;
+        }
+
+        /* 스크롤바 숨기기 (컨트롤 패널) */
+        .no-scrollbar::-webkit-scrollbar {
+            display: none;
+        }
+        .no-scrollbar {
+            -ms-overflow-style: none;  /* IE and Edge */
+            scrollbar-width: none;  /* Firefox */
+        }
+    </style>
+</head>
+<body class="flex flex-col h-screen select-none">
+
+    <!-- Header -->
+    <header class="bg-blue-800 text-white p-4 shadow-md flex justify-between items-center z-10 shrink-0">
+        <h1 class="text-2xl font-bold">🔬 세포 크기 측정 시뮬레이터</h1>
+        <button id="btn-complete" class="bg-green-500 hover:bg-green-600 text-white px-4 py-2 rounded-lg font-semibold transition shadow">
+            실험 완료 및 결과 보기
+        </button>
+    </header>
+
+    <!-- Main Content -->
+    <main class="flex-1 flex overflow-hidden relative">
+        
+        <!-- Left: Visualization Area -->
+        <div id="visual-area" class="flex-1 bg-gray-900 relative flex justify-center items-center overflow-hidden">
+            
+            <!-- 1. Full Microscope View -->
+            <div id="view-microscope" class="w-full h-full flex flex-col justify-center items-center relative transition-opacity duration-300">
+                <div class="text-white mb-8 text-xl animate-bounce bg-blue-600/80 px-6 py-2 rounded-full border border-blue-400">
+                    접안렌즈를 클릭하여 관찰을 시작하세요.
+                </div>
+                
+                <svg width="400" height="500" viewBox="0 0 400 500" class="drop-shadow-2xl">
+                    <!-- Base & Arm -->
+                    <path d="M 50 450 L 350 450 L 320 400 L 280 400 L 250 150 C 240 50, 180 50, 150 100 L 150 150 L 200 400 L 80 400 Z" fill="#4b5563" />
+                    <!-- Light Source -->
+                    <rect x="230" y="380" width="40" height="20" fill="#eab308" rx="5" />
+                    <!-- Stage (Moves vertically with focus) -->
+                    <g id="microscope-stage" transform="translate(0, 0)">
+                        <rect x="150" y="300" width="130" height="15" fill="#374151" rx="2" />
+                        <!-- Specimen on stage -->
+                        <rect id="stage-specimen-indicator" x="190" y="295" width="50" height="5" fill="#93c5fd" opacity="0" />
+                    </g>
+                    <!-- Objective Turret & Lenses -->
+                    <polygon points="170,180 260,180 240,220 190,220" fill="#1f2937" />
+                    <rect x="195" y="220" width="15" height="40" fill="#d1d5db" /> <!-- Lens 1 -->
+                    <rect x="215" y="220" width="20" height="50" fill="#9ca3af" /> <!-- Lens 2 -->
+                    <!-- Body Tube & Eyepiece -->
+                    <rect x="150" y="80" width="40" height="100" fill="#374151" transform="rotate(-30 170 130)" />
+                    <!-- Clickable Eyepiece -->
+                    <g id="btn-eyepiece" class="cursor-pointer hover:opacity-80 transition-opacity" transform="rotate(-30 170 130)">
+                        <rect x="145" y="50" width="50" height="30" fill="#111827" rx="4" />
+                        <rect x="150" y="40" width="40" height="10" fill="#3b82f6" rx="2" /> <!-- Highlight -->
+                    </g>
+                </svg>
+            </div>
+
+            <!-- 2. Lens View (Hidden by default) -->
+            <div id="view-lens" class="hidden absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2">
+                <div id="lens-container" class="w-[600px] h-[600px] sm:w-[700px] sm:h-[700px] rounded-full relative overflow-hidden flex justify-center items-center">
+                    
+                    <!-- Glare overlay -->
+                    <div class="absolute inset-0 lens-glare z-30"></div>
+
+                    <!-- Specimen Layer (Draggable, affected by focus blur) -->
+                    <div id="layer-specimen" class="absolute origin-center w-[1000px] h-[1000px] draggable z-10 flex justify-center items-center" style="filter: blur(0px); transform: translate(0px, 0px) scale(1);">
+                        <div id="specimen-content">
+                            <!-- SVG contents injected via JS -->
+                        </div>
+                    </div>
+
+                    <!-- Ocular Micrometer Layer (Rotatable, Fixed scale, Sharp focus) -->
+                    <div id="layer-ocular" class="absolute w-[1000px] h-[1000px] z-20 flex justify-center items-center pointer-events-none opacity-0 transition-opacity">
+                        <!-- Ocular Micrometer SVG injected via JS -->
+                    </div>
+
+                    <!-- Crosshair / Center Indicator (Subtle) -->
+                    <div class="absolute w-2 h-2 rounded-full bg-black/20 z-40 pointer-events-none"></div>
+                </div>
+            </div>
+            
+            <!-- View Toggle Button (Only visible in Lens view) -->
+            <button id="btn-back-microscope" class="hidden absolute top-4 left-4 bg-white/10 hover:bg-white/20 text-white backdrop-blur-md px-4 py-2 rounded shadow border border-white/30 z-50 transition">
+                ◀ 현미경 전체 보기
+            </button>
+        </div>
+
+        <!-- Right: Control Panel -->
+        <div class="w-80 md:w-96 bg-white border-l shadow-2xl flex flex-col z-20 shrink-0 no-scrollbar overflow-y-auto">
+            
+            <!-- Instruction Box -->
+            <div id="instruction-box" class="bg-blue-50 p-4 border-b border-blue-200">
+                <h2 class="font-bold text-blue-800 mb-1">📝 현재 단계</h2>
+                <p id="instruction-text" class="text-sm text-blue-900 leading-relaxed">
+                    왼쪽 화면의 접안렌즈를 클릭하여 렌즈 화면으로 진입하세요.
+                </p>
+            </div>
+
+            <div class="p-4 flex flex-col gap-5 flex-1" id="controls-container" style="opacity: 0.5; pointer-events: none;">
+                
+                <!-- Magnification & Ocular Micrometer -->
+                <div class="bg-gray-50 p-4 rounded-xl border">
+                    <h3 class="font-semibold text-gray-700 mb-3 flex items-center">
+                        <span class="mr-2">🔍</span> 렌즈 설정
+                    </h3>
+                    <div class="flex items-center justify-between mb-3 text-sm">
+                        <span class="text-gray-600">접안렌즈 배율:</span>
+                        <span class="font-bold">20x (고정)</span>
+                    </div>
+                    <div class="mb-3 text-sm">
+                        <span class="block text-gray-600 mb-1">대물렌즈 배율 선택:</span>
+                        <div class="grid grid-cols-4 gap-2">
+                            <button class="mag-btn active bg-blue-500 text-white py-1 rounded text-sm font-medium" data-mag="4">4x</button>
+                            <button class="mag-btn bg-white border border-gray-300 text-gray-700 py-1 rounded text-sm font-medium" data-mag="10">10x</button>
+                            <button class="mag-btn bg-white border border-gray-300 text-gray-700 py-1 rounded text-sm font-medium" data-mag="60">60x</button>
+                            <button class="mag-btn bg-white border border-gray-300 text-gray-700 py-1 rounded text-sm font-medium" data-mag="100">100x</button>
+                        </div>
+                    </div>
+                    <div class="flex items-center gap-2 mt-4 pt-4 border-t">
+                        <input type="checkbox" id="chk-ocular" class="w-4 h-4 text-blue-600 cursor-pointer">
+                        <label for="chk-ocular" class="text-sm font-medium text-gray-700 cursor-pointer">접안마이크로미터 장착</label>
+                    </div>
+                    <div class="mt-3">
+                        <label class="text-xs text-gray-500 block mb-1">접안마이크로미터 회전</label>
+                        <input type="range" id="slider-rotation" min="0" max="360" value="0" disabled>
+                    </div>
+                </div>
+
+                <!-- Stage Item Selection -->
+                <div class="bg-gray-50 p-4 rounded-xl border">
+                    <h3 class="font-semibold text-gray-700 mb-2 flex items-center">
+                        <span class="mr-2">🔬</span> 재물대 표본
+                    </h3>
+                    <select id="select-specimen" class="w-full p-2 border border-gray-300 rounded focus:ring-2 focus:ring-blue-500 text-sm">
+                        <option value="none">-- 표본 선택 안함 --</option>
+                        <option value="objMicrometer">대물마이크로미터</option>
+                        <option value="paramecium">짚신벌레 (Paramecium)</option>
+                        <option value="cheek">구강상피세포</option>
+                        <option value="leaf">잎의 하표피 (기공)</option>
+                        <option value="blood">혈액 (적혈구 및 백혈구)</option>
+                    </select>
+                </div>
+
+                <!-- Focus Knobs -->
+                <div class="bg-gray-50 p-4 rounded-xl border">
+                    <h3 class="font-semibold text-gray-700 mb-3 flex items-center">
+                        <span class="mr-2">⚙️</span> 초점 조절
+                    </h3>
+                    <div class="mb-4">
+                        <label class="text-sm text-gray-600 block mb-1">조동나사 (거친 초점)</label>
+                        <input type="range" id="slider-coarse" min="0" max="100" value="20" step="1">
+                    </div>
+                    <div>
+                        <label class="text-sm text-gray-600 block mb-1">미동나사 (정밀 초점)</label>
+                        <input type="range" id="slider-fine" min="-10" max="10" value="0" step="0.5">
+                    </div>
+                </div>
+
+                <!-- Quiz / Activity Area -->
+                <div id="quiz-area" class="hidden bg-indigo-50 p-4 rounded-xl border border-indigo-200">
+                    <h3 id="quiz-title" class="font-bold text-indigo-800 mb-3">질문</h3>
+                    <div id="quiz-content" class="text-sm flex flex-col gap-3">
+                        <!-- Injected via JS -->
+                    </div>
+                    <p id="quiz-feedback" class="text-xs font-bold mt-3 hidden"></p>
+                </div>
+
+            </div>
+        </div>
+    </main>
+
+    <!-- Results Modal -->
+    <div id="modal-results" class="hidden fixed inset-0 bg-black/60 z-50 flex justify-center items-center backdrop-blur-sm">
+        <div class="bg-white p-6 rounded-2xl shadow-2xl w-11/12 max-w-2xl flex flex-col max-h-[90vh]">
+            <h2 class="text-2xl font-bold mb-4 text-gray-800 border-b pb-2">📊 실험 결과 (측정된 세포 크기)</h2>
+            <div class="overflow-y-auto flex-1 mb-4">
+                <table class="w-full text-left border-collapse">
+                    <thead>
+                        <tr class="bg-gray-100 text-gray-700 text-sm">
+                            <th class="p-3 border-b">세포 종류</th>
+                            <th class="p-3 border-b">대물렌즈 배율</th>
+                            <th class="p-3 border-b">총 배율</th>
+                            <th class="p-3 border-b">측정된 크기 (µm)</th>
+                        </tr>
+                    </thead>
+                    <tbody id="results-tbody">
+                        <!-- Rows injected via JS -->
+                    </tbody>
+                </table>
+                <p id="results-empty" class="text-center text-gray-500 py-8 hidden">아직 측정된 데이터가 없습니다.</p>
+            </div>
+            <div class="flex justify-end gap-3 mt-auto">
+                <button id="btn-close-modal" class="bg-gray-200 hover:bg-gray-300 text-gray-800 px-5 py-2 rounded-lg font-medium transition">닫기</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Application Logic -->
+    <script>
+        // --- State Management ---
+        const state = {
+            view: 'microscope', // 'microscope' or 'lens'
+            objMag: 4,          // 4, 10, 60, 100
+            eyeMag: 20,
+            hasOcular: false,
+            specimen: 'none',
+            focusCoarse: 20,
+            focusFine: 0,
+            ocularRotation: 0,
+            calibratedMags: { 4: false, 10: false, 60: false, 100: false },
+            measurements: [],
+            
+            // Drag State
+            isDragging: false,
+            startX: 0, startY: 0,
+            translateX: 0, translateY: 0
+        };
+
+        // --- Physical Constants & Scales ---
+        // Ocular Micrometer: 100 divisions. 1 division spacing visually = 10px on screen.
+        const OCULAR_SPACING = 10;
+        const NUM_DIVISIONS = 100;
+        // Objective Micrometer: 1 division = 10µm.
+        const OBJ_UM_PER_DIV = 10;
+        
+        // Scale logic:
+        // We want base scale such that at 4x obj, 1 ocular div = 12.5µm.
+        // If 1 ocular div = 10px on screen.
+        // At 4x, 10px corresponds to 12.5µm. => 1µm = 10/12.5 = 0.8px.
+        const SCALE_FACTORS = {
+            4: 0.8,
+            10: 2.0,
+            60: 12.0,
+            100: 20.0
+        };
+
+        // Target Expected Answers
+        const EXPECTED = {
+            ocularDivLength: { 4: 12.5, 10: 5, 60: 0.83, 100: 0.5 },
+            cellSizes: {
+                'paramecium': 200, // µm
+                'cheek': 50,
+                'leaf': 30,
+                'blood': [7.5, 15] // 적혈구 7.5µm, 백혈구 15µm 둘 다 정답 처리
+            }
+        };
+
+        const CELL_NAMES = {
+            'paramecium': '짚신벌레',
+            'cheek': '구강상피세포',
+            'leaf': '잎의 하표피',
+            'blood': '혈액 세포'
+        };
+
+        // --- DOM Elements ---
+        const els = {
+            viewMicroscope: document.getElementById('view-microscope'),
+            viewLens: document.getElementById('view-lens'),
+            btnEyepiece: document.getElementById('btn-eyepiece'),
+            btnBackMicroscope: document.getElementById('btn-back-microscope'),
+            controlsContainer: document.getElementById('controls-container'),
+            instructionText: document.getElementById('instruction-text'),
+            
+            layerSpecimen: document.getElementById('layer-specimen'),
+            specimenContent: document.getElementById('specimen-content'),
+            layerOcular: document.getElementById('layer-ocular'),
+            microscopeStage: document.getElementById('microscope-stage'),
+            stageSpecimenIndicator: document.getElementById('stage-specimen-indicator'),
+            
+            magBtns: document.querySelectorAll('.mag-btn'),
+            chkOcular: document.getElementById('chk-ocular'),
+            sliderRotation: document.getElementById('slider-rotation'),
+            selectSpecimen: document.getElementById('select-specimen'),
+            sliderCoarse: document.getElementById('slider-coarse'),
+            sliderFine: document.getElementById('slider-fine'),
+            
+            quizArea: document.getElementById('quiz-area'),
+            quizTitle: document.getElementById('quiz-title'),
+            quizContent: document.getElementById('quiz-content'),
+            quizFeedback: document.getElementById('quiz-feedback'),
+
+            btnComplete: document.getElementById('btn-complete'),
+            modalResults: document.getElementById('modal-results'),
+            btnCloseModal: document.getElementById('btn-close-modal'),
+            resultsTbody: document.getElementById('results-tbody'),
+            resultsEmpty: document.getElementById('results-empty')
+        };
+
+        // --- Initialization & View Switching ---
+        function init() {
+            generateOcularMicrometerSVG();
+            bindEvents();
+            updateUI();
+        }
+
+        function switchView(view) {
+            state.view = view;
+            if (view === 'lens') {
+                els.viewMicroscope.classList.add('hidden');
+                els.viewLens.classList.remove('hidden');
+                els.btnBackMicroscope.classList.remove('hidden');
+                els.controlsContainer.style.opacity = '1';
+                els.controlsContainer.style.pointerEvents = 'auto';
+                
+                // Initialize translation so specimen is slightly offset randomly to force user to align
+                if (state.translateX === 0 && state.translateY === 0) {
+                    state.translateX = (Math.random() - 0.5) * 100;
+                    state.translateY = (Math.random() - 0.5) * 100;
+                }
+            } else {
+                els.viewMicroscope.classList.remove('hidden');
+                els.viewLens.classList.add('hidden');
+                els.btnBackMicroscope.classList.add('hidden');
+                els.controlsContainer.style.opacity = '0.5';
+                els.controlsContainer.style.pointerEvents = 'none';
+            }
+            updateUI();
+        }
+
+        // --- SVG Generation ---
+        function generateOcularMicrometerSVG() {
+            const width = NUM_DIVISIONS * OCULAR_SPACING;
+            const centerX = width / 2;
+            let svg = `<svg width="${width}" height="100" viewBox="0 0 ${width} 100" style="overflow: visible;">`;
+            svg += `<line x1="0" y1="50" x2="${width}" y2="50" stroke="black" stroke-width="2"/>`;
+            
+            for (let i = 0; i <= NUM_DIVISIONS; i++) {
+                let x = i * OCULAR_SPACING;
+                let h = (i % 10 === 0) ? 20 : (i % 5 === 0) ? 15 : 10;
+                svg += `<line x1="${x}" y1="${50 - h}" x2="${x}" y2="${50}" stroke="black" stroke-width="1.5"/>`;
+                if (i % 10 === 0) {
+                    svg += `<text x="${x}" y="25" font-size="14" font-weight="bold" text-anchor="middle" fill="black">${i}</text>`;
+                }
+            }
+            svg += `</svg>`;
+            els.layerOcular.innerHTML = svg;
+        }
+
+        function generateObjectiveMicrometerSVG() {
+            // Unscaled 1px = 1µm. So 1 division = 10px. Width = 100 divisions = 1000px.
+            const width = NUM_DIVISIONS * 10;
+            let svg = `<svg width="${width}" height="100" viewBox="0 0 ${width} 100" style="overflow: visible;">`;
+            svg += `<line x1="0" y1="50" x2="${width}" y2="50" stroke="#333" stroke-width="2"/>`;
+            
+            for (let i = 0; i <= NUM_DIVISIONS; i++) {
+                let x = i * 10;
+                let h = (i % 10 === 0) ? 20 : (i % 5 === 0) ? 15 : 10;
+                svg += `<line x1="${x}" y1="50" x2="${x}" y2="${50 + h}" stroke="#333" stroke-width="1.5"/>`;
+                if (i % 10 === 0) {
+                    svg += `<text x="${x}" y="85" font-size="12" text-anchor="middle" fill="#333">${i}</text>`;
+                }
+            }
+            svg += `</svg>`;
+            return svg;
+        }
+
+        function generateCellSVG(type) {
+            // Drawn such that 1 unit = 1µm unscaled.
+            switch (type) {
+                case 'paramecium':
+                    // Size: 200x80 roughly
+                    return `<svg width="200" height="80" viewBox="0 0 200 80" style="overflow: visible; filter: drop-shadow(2px 4px 6px rgba(0,0,0,0.3));">
+                        <ellipse cx="100" cy="40" rx="95" ry="35" fill="#a3d9a5" stroke="#4b8b50" stroke-width="2"/>
+                        <ellipse cx="120" cy="45" rx="20" ry="10" fill="#71b373" opacity="0.8"/> <!-- Macronucleus -->
+                        <!-- Cilia -->
+                        <path d="M 5 40 Q 5 5 100 5 Q 195 5 195 40 Q 195 75 100 75 Q 5 75 5 40" stroke="#4b8b50" stroke-width="1" stroke-dasharray="2 4" fill="none" transform="scale(1.05) translate(-4, -2)"/>
+                    </svg>`;
+                case 'cheek':
+                    // Size: 50x50 roughly
+                    return `<svg width="50" height="50" viewBox="0 0 50 50" style="overflow: visible; filter: drop-shadow(1px 2px 3px rgba(0,0,0,0.2));">
+                        <path d="M 10 20 Q 25 5 40 15 T 45 35 Q 35 48 15 40 T 5 25 Z" fill="#b3cde0" stroke="#6497b1" stroke-width="1"/>
+                        <circle cx="26" cy="27" r="5" fill="#011f4b" opacity="0.9"/> <!-- Nucleus -->
+                    </svg>`;
+                case 'leaf': {
+                    // Size: 기공(공변세포) 크기는 약 30µm. 여러 개의 기공과 표피세포 배경을 함께 그립니다.
+                    let leafSvg = `<svg width="300" height="300" viewBox="0 0 300 300" style="overflow: visible; filter: drop-shadow(1px 2px 4px rgba(0,0,0,0.2));">
+                        <rect x="0" y="0" width="300" height="300" fill="#c5e1a5" opacity="0.6" rx="10"/>
+                        <!-- 표피세포 벽 윤곽선 (불규칙한 패턴) -->
+                        <path d="M 0 50 Q 50 70 100 40 T 200 60 L 300 40 M 50 0 Q 70 50 40 100 T 50 200 L 30 300 M 150 0 Q 170 100 140 150 T 150 300 M 0 150 Q 100 170 150 140 T 300 150" stroke="#9ccc65" stroke-width="1.5" fill="none"/>
+                        <path d="M 100 40 Q 120 100 140 150 M 40 100 Q 100 120 150 140 M 150 140 Q 180 200 200 300 M 50 200 Q 100 220 150 300" stroke="#9ccc65" stroke-width="1.5" fill="none"/>
+                    `;
+                    
+                    const addStoma = (x, y, rot) => {
+                        return `<g transform="translate(${x}, ${y}) rotate(${rot})">
+                            <!-- 공변세포 1 -->
+                            <path d="M 0 -15 C -15 -15, -15 15, 0 15 C -5 5, -5 -5, 0 -15 Z" fill="#8bc34a" stroke="#33691e" stroke-width="1"/>
+                            <!-- 공변세포 2 -->
+                            <path d="M 0 -15 C 15 -15, 15 15, 0 15 C 5 5, 5 -5, 0 -15 Z" fill="#8bc34a" stroke="#33691e" stroke-width="1"/>
+                            <!-- 기공 -->
+                            <ellipse cx="0" cy="0" rx="2" ry="10" fill="#1b5e20"/>
+                        </g>`;
+                    };
+
+                    // 중앙 기공 (주 측정 대상) 및 주변 기공들 배치
+                    leafSvg += addStoma(150, 150, 15);
+                    leafSvg += addStoma(60, 80, -20);
+                    leafSvg += addStoma(220, 70, 45);
+                    leafSvg += addStoma(80, 220, 75);
+                    leafSvg += addStoma(240, 210, -10);
+                    leafSvg += addStoma(140, 50, 80);
+                    leafSvg += addStoma(160, 250, -40);
+                    
+                    leafSvg += `</svg>`;
+                    return leafSvg;
+                }
+                case 'blood': {
+                    // Size: 적혈구 약 7.5µm, 백혈구 약 15µm. 넓은 영역에 흩뿌립니다.
+                    let bloodSvg = `<svg width="200" height="200" viewBox="0 0 200 200" style="overflow: visible;">
+                        <defs>
+                            <radialGradient id="rbcGrad" cx="50%" cy="50%" r="50%" fx="50%" fy="50%">
+                                <stop offset="0%" stop-color="#ffb3b3" />
+                                <stop offset="60%" stop-color="#ff4d4d" />
+                                <stop offset="100%" stop-color="#cc0000" />
+                            </radialGradient>
+                            <radialGradient id="wbcGrad" cx="50%" cy="50%" r="50%" fx="30%" fy="30%">
+                                <stop offset="0%" stop-color="#f3e5f5" />
+                                <stop offset="100%" stop-color="#ce93d8" />
+                            </radialGradient>
+                        </defs>`;
+                    
+                    // 정가운데 부근에 측정하기 쉽게 적혈구 배치
+                    bloodSvg += `<circle cx="90" cy="100" r="3.75" fill="url(#rbcGrad)"/>`;
+                    
+                    // 백혈구 1 (호중구 스타일 - 불규칙한 아메바 형태, 다엽 핵)
+                    bloodSvg += `
+                        <g transform="translate(115, 100)">
+                            <path d="M 1.5,-7.2 C 4.5,-8 8,-4 7.5,1 C 7,6 3.5,8 -1.5,7.5 C -6.5,7 -8.5,3 -7,-1.5 C -5.5,-6 -2,-7 1.5,-7.2 Z" fill="url(#wbcGrad)" stroke="#ab47bc" stroke-width="0.5"/>
+                            <circle cx="-2" cy="-2" r="2.5" fill="#6a1b9a"/>
+                            <circle cx="2" cy="-1" r="2.5" fill="#6a1b9a"/>
+                            <circle cx="0" cy="3" r="2.5" fill="#6a1b9a"/>
+                        </g>
+                    `;
+
+                    // 백혈구 2 (림프구 스타일 - 불규칙한 형태, 크고 둥근 핵)
+                    bloodSvg += `
+                        <g transform="translate(60, 140)">
+                            <path d="M 0,-7 C 3.5,-7.5 7,-4.5 6.5,0.5 C 6,5 3.5,7 -0.5,7 C -5,7 -7.5,4 -7,-0.5 C -6.5,-5 -3,-6.5 0,-7 Z" fill="url(#wbcGrad)" stroke="#ab47bc" stroke-width="0.5"/>
+                            <circle cx="0" cy="0" r="5.5" fill="#4a148c"/>
+                        </g>
+                    `;
+
+                    // 주변 적혈구들 좌표 (백혈구와 겹치지 않게 배치)
+                    const rbcPositions = [
+                        [80, 85], [115, 80], [90, 115], [130, 110], 
+                        [60, 70], [70, 60], [130, 65], [140, 80],
+                        [65, 125], [80, 140], [135, 130], [125, 145],
+                        [40, 50], [160, 45], [45, 155], [155, 160],
+                        [100, 60], [105, 140], [55, 100], [145, 105],
+                        [170, 80], [175, 110], [165, 135], [180, 160],
+                        [25, 85], [30, 115], [20, 140], [35, 170],
+                        [80, 30], [120, 25], [150, 20], [60, 20],
+                        [100, 80], [110, 120], [75, 105], [95, 130]
+                    ];
+                    
+                    rbcPositions.forEach(pos => {
+                        bloodSvg += `<circle cx="${pos[0]}" cy="${pos[1]}" r="3.75" fill="url(#rbcGrad)"/>`;
+                    });
+                    
+                    bloodSvg += `</svg>`;
+                    return bloodSvg;
+                }
+                default:
+                    return '';
+            }
+        }
+
+        // --- Core Application Logic ---
+        function updateUI() {
+            // Update Microscope Stage Position
+            const totalFocus = state.focusCoarse + state.focusFine; // 0 to 100 roughly. Optimal is 50.
+            const stageY = 320 - (totalFocus * 0.4); // Visual movement range
+            els.microscopeStage.setAttribute('transform', `translate(0, ${stageY - 300})`);
+            
+            // Specimen indicator on full view
+            els.stageSpecimenIndicator.setAttribute('opacity', state.specimen === 'none' ? '0' : '1');
+            els.stageSpecimenIndicator.setAttribute('fill', state.specimen === 'objMicrometer' ? '#fde047' : '#93c5fd');
+
+            // Lens View Updates
+            if (state.view === 'lens') {
+                // Focus Blur Calculation
+                const blurAmount = Math.max(0, Math.abs(totalFocus - 50) - 2) * 0.5;
+                
+                // Scale factor for objective lens
+                const scale = SCALE_FACTORS[state.objMag];
+
+                els.layerSpecimen.style.filter = `blur(${blurAmount}px)`;
+                els.layerSpecimen.style.transform = `translate(${state.translateX}px, ${state.translateY}px) scale(${scale})`;
+                
+                // Ocular Micrometer Updates
+                els.layerOcular.style.opacity = state.hasOcular ? '1' : '0';
+                els.layerOcular.style.transform = `rotate(${state.ocularRotation}deg)`;
+                els.chkOcular.checked = state.hasOcular;
+                els.sliderRotation.disabled = !state.hasOcular;
+                els.sliderRotation.value = state.ocularRotation;
+
+                // Active Magnification Button
+                els.magBtns.forEach(btn => {
+                    if (parseInt(btn.dataset.mag) === state.objMag) {
+                        btn.classList.replace('bg-white', 'bg-blue-500');
+                        btn.classList.replace('text-gray-700', 'text-white');
+                    } else {
+                        btn.classList.replace('bg-blue-500', 'bg-white');
+                        btn.classList.replace('text-white', 'text-gray-700');
+                    }
+                });
+                
+                els.selectSpecimen.value = state.specimen;
+
+                updateInstructionAndQuiz();
+            }
+        }
+
+        function updateInstructionAndQuiz() {
+            const quiz = els.quizArea;
+            const qContent = els.quizContent;
+            
+            // Default hidden
+            quiz.classList.add('hidden');
+            els.quizFeedback.classList.add('hidden');
+            
+            if (state.specimen === 'none') {
+                els.instructionText.innerHTML = "우측 패널에서 <b>재물대 표본</b>을 선택해주세요. 크기 측정을 위해 먼저 대물마이크로미터로 보정하는 것을 권장합니다.";
+            } 
+            else if (state.specimen === 'objMicrometer') {
+                if (!state.hasOcular) {
+                    els.instructionText.innerHTML = "접안마이크로미터를 장착하고, 조동/미동나사로 초점을 맞춘 뒤 두 눈금이 나란히 겹치도록 회전시키세요.";
+                } else {
+                    const isCalibrated = state.calibratedMags[state.objMag];
+                    if (isCalibrated) {
+                        els.instructionText.innerHTML = `<span class="text-green-600 font-bold">✓ 현재 배율(${state.objMag}x) 보정 완료!</span><br>세포 표본으로 교체하여 크기를 측정하세요.`;
+                    } else {
+                        els.instructionText.innerHTML = `두 눈금이 겹치는 지점을 찾아 칸 수를 세어보세요.`;
+                        quiz.classList.remove('hidden');
+                        els.quizTitle.textContent = `📝 접안마이크로미터 보정 (${state.objMag}x 대물렌즈)`;
+                        qContent.innerHTML = `
+                            <div>
+                                <label class="block mb-1 font-semibold">1. 대물마이크로미터 눈금 한 칸의 길이는 몇 µm입니까?</label>
+                                <input type="number" id="input-obj-len" class="w-full p-2 border rounded" placeholder="숫자 입력">
+                            </div>
+                            <div>
+                                <label class="block mb-1 font-semibold">2. 현재 배율에서 접안마이크로미터 눈금 한 칸의 길이는 몇 µm입니까? (소수점 둘째 자리까지 허용)</label>
+                                <input type="number" id="input-ocu-len" step="0.01" class="w-full p-2 border rounded" placeholder="숫자 입력">
+                            </div>
+                            <button onclick="checkCalibration()" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white py-2 rounded mt-2 font-bold transition">정답 확인</button>
+                        `;
+                    }
+                }
+            } 
+            else { // Cells
+                if (!state.hasOcular) {
+                    els.instructionText.innerHTML = "세포 크기를 측정하려면 접안마이크로미터를 장착하세요.";
+                } else if (!state.calibratedMags[state.objMag]) {
+                    els.instructionText.innerHTML = `<span class="text-red-600 font-bold">⚠ 주의:</span> 현재 배율(${state.objMag}x)에서 접안마이크로미터 보정이 되지 않았습니다. 표본을 대물마이크로미터로 변경하여 먼저 보정하세요.`;
+                } else {
+                    let questionText = "이 세포의 크기는 몇 µm입니까?";
+                    if (state.specimen === 'blood') {
+                        questionText = "측정하고자 하는 세포(적혈구 또는 백혈구) 1개의 크기는 몇 µm입니까?";
+                    }
+
+                    els.instructionText.innerHTML = "초점을 맞추고 표본을 이동시켜 세포가 접안마이크로미터 눈금 몇 칸을 차지하는지 세어보세요.";
+                    quiz.classList.remove('hidden');
+                    els.quizTitle.textContent = `📏 ${CELL_NAMES[state.specimen]} 크기 측정`;
+                    qContent.innerHTML = `
+                        <div>
+                            <label class="block mb-1 font-semibold">${questionText}</label>
+                            <div class="flex gap-2 items-center">
+                                <input type="number" id="input-cell-size" step="0.1" class="flex-1 p-2 border rounded" placeholder="숫자 입력">
+                                <span>µm</span>
+                            </div>
+                        </div>
+                        <button onclick="checkMeasurement()" class="w-full bg-green-600 hover:bg-green-700 text-white py-2 rounded mt-2 font-bold transition">측정 결과 기록하기</button>
+                    `;
+                }
+            }
+        }
+
+        window.checkCalibration = function() {
+            const valObj = parseFloat(document.getElementById('input-obj-len').value);
+            const valOcu = parseFloat(document.getElementById('input-ocu-len').value);
+            const feedback = els.quizFeedback;
+            
+            if (isNaN(valObj) || isNaN(valOcu)) {
+                showFeedback('모든 값을 입력해주세요.', false);
+                return;
+            }
+
+            // Obj micrometer is ALWAYS 10µm
+            if (valObj !== 10) {
+                showFeedback('대물마이크로미터 눈금 1칸의 길이를 다시 확인해주세요. (힌트: 1mm를 100등분)', false);
+                document.getElementById('input-obj-len').classList.add('wrong-animation');
+                setTimeout(() => document.getElementById('input-obj-len').classList.remove('wrong-animation'), 1000);
+                return;
+            }
+
+            const expectedOcu = EXPECTED.ocularDivLength[state.objMag];
+            // Allow minor rounding differences (e.g. 0.83 for 0.8333)
+            if (Math.abs(valOcu - expectedOcu) < 0.05) {
+                showFeedback('정답입니다! 접안마이크로미터 보정이 완료되었습니다.', true);
+                state.calibratedMags[state.objMag] = true;
+                
+                const inputEl = document.getElementById('input-ocu-len');
+                inputEl.classList.add('correct-animation');
+                
+                setTimeout(updateUI, 1500); // Wait a bit then update UI to show next instruction
+            } else {
+                showFeedback(`접안마이크로미터 눈금 길이를 다시 계산해보세요. (겹치는 두 지점의 칸 수를 비교하세요)`, false);
+                document.getElementById('input-ocu-len').classList.add('wrong-animation');
+                setTimeout(() => document.getElementById('input-ocu-len').classList.remove('wrong-animation'), 1000);
+            }
+        };
+
+        window.checkMeasurement = function() {
+            const valSize = parseFloat(document.getElementById('input-cell-size').value);
+            const feedback = els.quizFeedback;
+
+            if (isNaN(valSize)) {
+                showFeedback('값을 입력해주세요.', false);
+                return;
+            }
+
+            const expected = EXPECTED.cellSizes[state.specimen];
+            const actualSizes = Array.isArray(expected) ? expected : [expected];
+            const currentOcuLen = EXPECTED.ocularDivLength[state.objMag];
+            
+            let isCorrect = false;
+            let matchedSize = 0;
+
+            // Allow a margin of error of ±1.5 ocular division
+            for (let actual of actualSizes) {
+                if (Math.abs(valSize - actual) <= currentOcuLen * 1.5) {
+                    isCorrect = true;
+                    matchedSize = actual;
+                    break;
+                }
+            }
+
+            if (isCorrect) {
+                let cellNameLabel = CELL_NAMES[state.specimen];
+                if (state.specimen === 'blood') {
+                    // 백혈구(15µm)인지 적혈구(7.5µm)인지 크기로 판별하여 기록
+                    cellNameLabel = matchedSize > 10 ? '백혈구' : '적혈구';
+                    showFeedback(`훌륭합니다! ${cellNameLabel}의 크기를 정확하게 측정했습니다.`, true);
+                } else {
+                    showFeedback('훌륭합니다! 정확하게 측정했습니다.', true);
+                }
+                
+                const inputEl = document.getElementById('input-cell-size');
+                inputEl.classList.add('correct-animation');
+
+                // Record measurement
+                state.measurements.push({
+                    name: cellNameLabel,
+                    objMag: state.objMag,
+                    totalMag: state.objMag * state.eyeMag,
+                    size: valSize
+                });
+
+                // Clear input after success
+                setTimeout(() => {
+                    inputEl.value = '';
+                    inputEl.classList.remove('correct-animation');
+                    feedback.classList.add('hidden');
+                }, 2000);
+
+            } else {
+                showFeedback('다시 측정해보세요. 세포가 차지하는 접안마이크로미터 눈금 칸 수를 정확히 세고, 보정된 1칸의 길이를 곱하세요.', false);
+                document.getElementById('input-cell-size').classList.add('wrong-animation');
+                setTimeout(() => document.getElementById('input-cell-size').classList.remove('wrong-animation'), 1000);
+            }
+        };
+
+        function showFeedback(msg, isSuccess) {
+            const fb = els.quizFeedback;
+            fb.textContent = msg;
+            fb.classList.remove('hidden', 'text-green-600', 'text-red-600');
+            fb.classList.add(isSuccess ? 'text-green-600' : 'text-red-600');
+        }
+
+        // --- Event Listeners ---
+        function bindEvents() {
+            els.btnEyepiece.addEventListener('click', () => switchView('lens'));
+            els.btnBackMicroscope.addEventListener('click', () => switchView('microscope'));
+            
+            // Magnification Buttons
+            els.magBtns.forEach(btn => {
+                btn.addEventListener('click', (e) => {
+                    state.objMag = parseInt(e.target.dataset.mag);
+                    // Reset translation slightly when mag changes to mimic real life
+                    state.translateX *= 0.5;
+                    state.translateY *= 0.5;
+                    updateUI();
+                });
+            });
+
+            // Ocular Micrometer Toggle & Rotation
+            els.chkOcular.addEventListener('change', (e) => {
+                state.hasOcular = e.target.checked;
+                updateUI();
+            });
+            els.sliderRotation.addEventListener('input', (e) => {
+                state.ocularRotation = parseInt(e.target.value);
+                updateUI();
+            });
+
+            // Focus Knobs
+            els.sliderCoarse.addEventListener('input', (e) => {
+                state.focusCoarse = parseFloat(e.target.value);
+                updateUI();
+            });
+            els.sliderFine.addEventListener('input', (e) => {
+                state.focusFine = parseFloat(e.target.value);
+                updateUI();
+            });
+
+            // Specimen Selection
+            els.selectSpecimen.addEventListener('change', (e) => {
+                state.specimen = e.target.value;
+                if (state.specimen === 'none') {
+                    els.specimenContent.innerHTML = '';
+                } else if (state.specimen === 'objMicrometer') {
+                    els.specimenContent.innerHTML = generateObjectiveMicrometerSVG();
+                    // Reset position and rotation to make it easier to find
+                    state.translateX = 0;
+                    state.translateY = 0;
+                    state.ocularRotation = 0; 
+                } else {
+                    els.specimenContent.innerHTML = generateCellSVG(state.specimen);
+                }
+                updateUI();
+            });
+
+            // --- Drag Logic for Specimen Layer ---
+            const layer = els.layerSpecimen;
+            
+            function startDrag(clientX, clientY) {
+                state.isDragging = true;
+                state.startX = clientX - state.translateX;
+                state.startY = clientY - state.translateY;
+            }
+            function doDrag(clientX, clientY) {
+                if (!state.isDragging) return;
+                state.translateX = clientX - state.startX;
+                state.translateY = clientY - state.startY;
+                updateUI();
+            }
+            function endDrag() {
+                state.isDragging = false;
+            }
+
+            // Mouse Events
+            layer.addEventListener('mousedown', (e) => {
+                if (state.specimen === 'none') return;
+                startDrag(e.clientX, e.clientY);
+                e.preventDefault();
+            });
+            window.addEventListener('mousemove', (e) => {
+                doDrag(e.clientX, e.clientY);
+            });
+            window.addEventListener('mouseup', endDrag);
+
+            // Touch Events
+            layer.addEventListener('touchstart', (e) => {
+                if (state.specimen === 'none') return;
+                const touch = e.touches[0];
+                startDrag(touch.clientX, touch.clientY);
+            }, {passive: false});
+            window.addEventListener('touchmove', (e) => {
+                if (!state.isDragging) return;
+                const touch = e.touches[0];
+                doDrag(touch.clientX, touch.clientY);
+                // e.preventDefault(); // Prevent scrolling while dragging in canvas
+            }, {passive: false});
+            window.addEventListener('touchend', endDrag);
+
+            // Results Modal
+            els.btnComplete.addEventListener('click', showResultsModal);
+            els.btnCloseModal.addEventListener('click', () => {
+                els.modalResults.classList.add('hidden');
+            });
+        }
+
+        function showResultsModal() {
+            els.modalResults.classList.remove('hidden');
+            const tbody = els.resultsTbody;
+            tbody.innerHTML = '';
+            
+            if (state.measurements.length === 0) {
+                els.resultsEmpty.classList.remove('hidden');
+            } else {
+                els.resultsEmpty.classList.add('hidden');
+                // Reverse to show latest first
+                [...state.measurements].reverse().forEach(m => {
+                    const tr = document.createElement('tr');
+                    tr.className = 'border-b hover:bg-gray-50';
+                    tr.innerHTML = `
+                        <td class="p-3">${m.name}</td>
+                        <td class="p-3">${m.objMag}x</td>
+                        <td class="p-3 font-semibold">${m.totalMag}x</td>
+                        <td class="p-3 text-blue-600 font-bold">${m.size}</td>
+                    `;
+                    tbody.appendChild(tr);
+                });
+            }
+        }
+
+        // Start Application
+        init();
+    </script>
+</body>
+</html>
